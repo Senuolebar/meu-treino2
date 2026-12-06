@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -139,6 +140,8 @@ fun TelaTreino(
     onAbrirExercicio: (Long) -> Unit,
     onSalvarExercicio: (Exercicio) -> Unit,
     onExcluirExercicio: (Long) -> Unit,
+    onReordenar: (List<Exercicio>) -> Unit,
+    onIniciar: () -> Unit,
     onReiniciar: () -> Unit
 ) {
     var criando by remember { mutableStateOf(false) }
@@ -148,37 +151,58 @@ fun TelaTreino(
 
     Column(Modifier.fillMaxSize()) {
         Cabecalho(treino.nome, onVoltar)
-        LazyColumn(
-            Modifier.weight(1f),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (treino.exercicios.isEmpty()) {
-                item {
-                    Text(
-                        "Nenhum exercício ainda. Toque em \"Adicionar exercício\".",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+
+        if (treino.exercicios.isEmpty()) {
+            Text(
+                "Nenhum exercício ainda. Toque em \"Adicionar exercício\".",
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .weight(1f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            if (treino.exercicios.size > 1) {
+                Text(
+                    "Segure um exercício e arraste para mudar a ordem.",
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            items(treino.exercicios, key = { it.id }) { ex ->
+            ListaReordenavel(
+                itens = treino.exercicios,
+                chave = { it.id },
+                onReordenar = onReordenar,
+                modifier = Modifier.weight(1f)
+            ) { ex, arrastando ->
                 val feitas = progresso[ex.id] ?: 0
                 val concluido = feitas >= ex.series
-                val cores = if (concluido) {
-                    CardDefaults.cardColors(containerColor = Color(0xFF1E3A2A))
-                } else {
-                    CardDefaults.cardColors()
+                val cores = when {
+                    arrastando -> CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                    )
+                    concluido -> CardDefaults.cardColors(containerColor = Color(0xFF1E3A2A))
+                    else -> CardDefaults.cardColors()
                 }
                 Card(
                     Modifier
                         .fillMaxWidth()
                         .clickable { onAbrirExercicio(ex.id) },
-                    colors = cores
+                    colors = cores,
+                    elevation = CardDefaults.cardElevation(
+                        defaultElevation = if (arrastando) 8.dp else 1.dp
+                    )
                 ) {
                     Row(
-                        Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
+                        Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Icon(
+                            Icons.Filled.Menu,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 ex.nome,
@@ -208,22 +232,41 @@ fun TelaTreino(
                     }
                 }
             }
-            if (temProgresso) {
-                item {
-                    TextButton(onClick = onReiniciar) { Text("Zerar progresso de hoje") }
+        }
+
+        if (temProgresso) {
+            TextButton(
+                onClick = onReiniciar,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            ) { Text("Zerar progresso de hoje") }
+        }
+
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (treino.exercicios.isNotEmpty()) {
+                Button(
+                    onClick = onIniciar,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(60.dp)
+                ) {
+                    Text("▶  Iniciar treino", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
             }
-        }
-        Button(
-            onClick = { criando = true },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-                .height(56.dp)
-        ) {
-            Icon(Icons.Filled.Add, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Adicionar exercício", fontSize = 18.sp)
+            OutlinedButton(
+                onClick = { criando = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Adicionar exercício", fontSize = 16.sp)
+            }
         }
     }
 
@@ -330,17 +373,27 @@ fun DialogoExercicio(
 
 // ---------- Tela de execução: séries e descanso ----------
 
+/** Informações quando o exercício faz parte de um treino iniciado em sequência. */
+data class InfoSequencia(
+    val posicao: Int,
+    val total: Int,
+    val nomeTreino: String,
+    val proximo: Exercicio?
+)
+
 @Composable
 fun TelaExecucao(
     exercicio: Exercicio,
     seriesFeitas: Int,
     fimDescanso: Long?,
+    sequencia: InfoSequencia?,
     onVoltar: () -> Unit,
     onConcluirSerie: () -> Unit,
     onMais30: () -> Unit,
     onPular: () -> Unit,
     onAlterarDescanso: (Int) -> Unit,
-    onRefazer: () -> Unit
+    onRefazer: () -> Unit,
+    onProximo: () -> Unit
 ) {
     // Mantém a tela acesa enquanto o usuário está treinando.
     val context = LocalContext.current
@@ -369,6 +422,8 @@ fun TelaExecucao(
     } else {
         0L
     }
+    val treinoFinalizado = sequencia != null && sequencia.proximo == null &&
+        restantes == 0 && !descansando
 
     Column(Modifier.fillMaxSize()) {
         Cabecalho(exercicio.nome, onVoltar)
@@ -378,6 +433,14 @@ fun TelaExecucao(
                 .padding(horizontal = 24.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            if (sequencia != null) {
+                Text(
+                    "${sequencia.nomeTreino} · exercício ${sequencia.posicao} de ${sequencia.total}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.height(4.dp))
+            }
             Text(
                 "${exercicio.repeticoes} repetições por série",
                 style = MaterialTheme.typography.titleMedium,
@@ -385,7 +448,18 @@ fun TelaExecucao(
             )
             Spacer(Modifier.height(16.dp))
 
-            if (restantes > 0) {
+            if (treinoFinalizado) {
+                Spacer(Modifier.height(32.dp))
+                Text("🏆", fontSize = 72.sp)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Treino ${sequencia?.nomeTreino ?: ""} finalizado!",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Verde,
+                    textAlign = TextAlign.Center
+                )
+            } else if (restantes > 0) {
                 Text("Séries restantes", style = MaterialTheme.typography.titleLarge)
                 Text(
                     "$restantes",
@@ -406,6 +480,15 @@ fun TelaExecucao(
                     color = Verde,
                     textAlign = TextAlign.Center
                 )
+                val proximo = sequencia?.proximo
+                if (proximo != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Próximo: ${proximo.nome}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             Spacer(Modifier.height(24.dp))
@@ -457,8 +540,8 @@ fun TelaExecucao(
 
             Spacer(Modifier.weight(1f))
 
-            if (restantes > 0) {
-                Button(
+            when {
+                restantes > 0 -> Button(
                     onClick = onConcluirSerie,
                     enabled = !descansando,
                     modifier = Modifier
@@ -467,18 +550,42 @@ fun TelaExecucao(
                 ) {
                     Text("Concluir série", fontSize = 22.sp)
                 }
-            } else {
-                OutlinedButton(onClick = onRefazer, modifier = Modifier.fillMaxWidth()) {
-                    Text("Refazer exercício")
+
+                descansando -> {
+                    // Última série feita: aguarda o fim do descanso.
                 }
-                Spacer(Modifier.height(8.dp))
-                Button(
+
+                sequencia != null && sequencia.proximo != null -> Button(
+                    onClick = onProximo,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(72.dp)
+                ) {
+                    Text("Próximo exercício  ▶", fontSize = 22.sp)
+                }
+
+                sequencia != null -> Button(
                     onClick = onVoltar,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(64.dp)
                 ) {
                     Text("Voltar ao treino", fontSize = 20.sp)
+                }
+
+                else -> {
+                    OutlinedButton(onClick = onRefazer, modifier = Modifier.fillMaxWidth()) {
+                        Text("Refazer exercício")
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = onVoltar,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(64.dp)
+                    ) {
+                        Text("Voltar ao treino", fontSize = 20.sp)
+                    }
                 }
             }
             Spacer(Modifier.height(16.dp))

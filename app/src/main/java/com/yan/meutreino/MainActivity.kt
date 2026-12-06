@@ -50,7 +50,12 @@ sealed class Tela {
     object Inicio : Tela()
     data class Lista(val local: Local) : Tela()
     data class Treinar(val local: Local, val idTreino: Long) : Tela()
-    data class Executar(val local: Local, val idTreino: Long, val idExercicio: Long) : Tela()
+    data class Executar(
+        val local: Local,
+        val idTreino: Long,
+        val idExercicio: Long,
+        val sequencia: Boolean = false
+    ) : Tela()
 }
 
 @Composable
@@ -149,6 +154,15 @@ fun App(armazenamento: Armazenamento) {
                         salvarTreino(local, treino.copy(exercicios = treino.exercicios.filter { it.id != id }))
                         progresso = progresso - id
                     },
+                    onReordenar = { nova -> salvarTreino(local, treino.copy(exercicios = nova)) },
+                    onIniciar = {
+                        val primeiro = treino.exercicios.firstOrNull()
+                        if (primeiro != null) {
+                            progresso = progresso - treino.exercicios.map { it.id }.toSet()
+                            fimDescanso = null
+                            tela = Tela.Executar(local, treino.id, primeiro.id, sequencia = true)
+                        }
+                    },
                     onReiniciar = { progresso = progresso - treino.exercicios.map { it.id }.toSet() }
                 )
             }
@@ -163,11 +177,31 @@ fun App(armazenamento: Armazenamento) {
             if (treino == null || ex == null) {
                 LaunchedEffect(Unit) { voltar() }
             } else {
+                val info = if (atual.sequencia) {
+                    val idx = treino.exercicios.indexOfFirst { it.id == ex.id }
+                    InfoSequencia(
+                        posicao = idx + 1,
+                        total = treino.exercicios.size,
+                        nomeTreino = treino.nome,
+                        proximo = treino.exercicios.getOrNull(idx + 1)
+                    )
+                } else {
+                    null
+                }
                 TelaExecucao(
                     exercicio = ex,
                     seriesFeitas = progresso[ex.id] ?: 0,
                     fimDescanso = fimDescanso,
+                    sequencia = info,
                     onVoltar = voltar,
+                    onProximo = {
+                        val prox = info?.proximo
+                        if (prox != null) {
+                            progresso = progresso - prox.id
+                            fimDescanso = null
+                            tela = Tela.Executar(local, treino.id, prox.id, sequencia = true)
+                        }
+                    },
                     onConcluirSerie = {
                         val feitas = (progresso[ex.id] ?: 0) + 1
                         progresso = progresso + (ex.id to feitas)

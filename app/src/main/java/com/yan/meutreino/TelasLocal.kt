@@ -198,6 +198,7 @@ fun TelaLocal(
             }
             ListaReordenavel(
                 itens = treinos,
+                chave = { it.id },
                 onReordenar = onReordenar,
                 modifier = Modifier.weight(1f)
             ) { treino, arrastando ->
@@ -317,11 +318,12 @@ fun TelaLocal(
  * para mudar a ordem. A nova ordem é entregue em onReordenar ao soltar.
  */
 @Composable
-fun ListaReordenavel(
-    itens: List<Treino>,
-    onReordenar: (List<Treino>) -> Unit,
+fun <T> ListaReordenavel(
+    itens: List<T>,
+    chave: (T) -> Long,
+    onReordenar: (List<T>) -> Unit,
     modifier: Modifier = Modifier,
-    conteudo: @Composable (Treino, Boolean) -> Unit
+    conteudo: @Composable (T, Boolean) -> Unit
 ) {
     var lista by remember(itens) { mutableStateOf(itens) }
     var arrastandoId by remember { mutableStateOf<Long?>(null) }
@@ -340,11 +342,11 @@ fun ListaReordenavel(
                 detectDragGesturesAfterLongPress(
                     onDragStart = { pos ->
                         val alvo = lista.firstOrNull { t ->
-                            val p = posicoes[t.id]
+                            val p = posicoes[chave(t)]
                             p != null && pos.y >= p.first && pos.y <= p.first + p.second
                         }
                         if (alvo != null) {
-                            arrastandoId = alvo.id
+                            arrastandoId = chave(alvo)
                             deslocamento = 0f
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         }
@@ -353,16 +355,16 @@ fun ListaReordenavel(
                         val id = arrastandoId ?: return@arrastar
                         change.consume()
                         deslocamento += delta.y
-                        val i = lista.indexOfFirst { it.id == id }
+                        val i = lista.indexOfFirst { chave(it) == id }
                         if (i < 0) return@arrastar
                         if (deslocamento > 0 && i < lista.lastIndex) {
-                            val h = (posicoes[lista[i + 1].id]?.second ?: 0) + espacoPx
+                            val h = (posicoes[chave(lista[i + 1])]?.second ?: 0) + espacoPx
                             if (deslocamento > h / 2) {
                                 lista = lista.toMutableList().also { it.add(i + 1, it.removeAt(i)) }
                                 deslocamento -= h
                             }
                         } else if (deslocamento < 0 && i > 0) {
-                            val h = (posicoes[lista[i - 1].id]?.second ?: 0) + espacoPx
+                            val h = (posicoes[chave(lista[i - 1])]?.second ?: 0) + espacoPx
                             if (-deslocamento > h / 2) {
                                 lista = lista.toMutableList().also { it.add(i - 1, it.removeAt(i)) }
                                 deslocamento += h
@@ -390,13 +392,14 @@ fun ListaReordenavel(
     ) {
         Spacer(Modifier.height(0.dp))
         lista.forEach { item ->
-            key(item.id) {
-                val arrastando = item.id == arrastandoId
+            val k = chave(item)
+            key(k) {
+                val arrastando = k == arrastandoId
                 Box(
                     Modifier
                         .zIndex(if (arrastando) 1f else 0f)
                         .onGloballyPositioned { c ->
-                            posicoes[item.id] = c.positionInParent().y to c.size.height
+                            posicoes[k] = c.positionInParent().y to c.size.height
                         }
                         .graphicsLayer {
                             translationY = if (arrastando) deslocamento else 0f
