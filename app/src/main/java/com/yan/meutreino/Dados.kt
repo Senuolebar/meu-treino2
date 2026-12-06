@@ -4,8 +4,6 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-const val QUANTIDADE_TREINOS = 7
-
 data class Exercicio(
     val id: Long,
     val nome: String,
@@ -15,19 +13,32 @@ data class Exercicio(
 )
 
 data class Treino(
+    val id: Long,
     val nome: String,
     val exercicios: List<Exercicio> = emptyList()
 )
 
 enum class TipoAlerta { SOM, VIBRAR }
 
+enum class Local(val titulo: String, val icone: String) {
+    ACADEMIA("Treino na academia", "🏋️"),
+    CASA("Treino em casa", "🏠")
+}
+
 /** Guarda os treinos e a configuração no próprio celular. */
 class Armazenamento(context: Context) {
     private val prefs = context.getSharedPreferences("meu_treino", Context.MODE_PRIVATE)
 
-    fun carregarTreinos(): List<Treino> {
+    init {
+        // Descarta os treinos da versão antiga (7 treinos fixos).
+        prefs.edit().remove("treinos").apply()
+    }
+
+    private fun chave(local: Local) = "treinos_${local.name}"
+
+    fun carregarTreinos(local: Local): List<Treino> {
         val lista = mutableListOf<Treino>()
-        val texto = prefs.getString("treinos", null)
+        val texto = prefs.getString(chave(local), null)
         if (texto != null) {
             try {
                 val arr = JSONArray(texto)
@@ -44,20 +55,16 @@ class Armazenamento(context: Context) {
                             descansoSeg = e.getInt("descanso")
                         )
                     }
-                    lista.add(Treino(t.getString("nome"), exercicios))
+                    lista.add(Treino(t.getLong("id"), t.getString("nome"), exercicios))
                 }
             } catch (e: Exception) {
                 lista.clear()
             }
         }
-        while (lista.size < QUANTIDADE_TREINOS) {
-            val numero = lista.size + 1
-            lista.add(Treino("Treino $numero"))
-        }
-        return lista.take(QUANTIDADE_TREINOS)
+        return lista
     }
 
-    fun salvarTreinos(treinos: List<Treino>) {
+    fun salvarTreinos(local: Local, treinos: List<Treino>) {
         val arr = JSONArray()
         for (t in treinos) {
             val exArr = JSONArray()
@@ -71,11 +78,12 @@ class Armazenamento(context: Context) {
                 exArr.put(obj)
             }
             val tObj = JSONObject()
+            tObj.put("id", t.id)
             tObj.put("nome", t.nome)
             tObj.put("exercicios", exArr)
             arr.put(tObj)
         }
-        prefs.edit().putString("treinos", arr.toString()).apply()
+        prefs.edit().putString(chave(local), arr.toString()).apply()
     }
 
     fun carregarAlerta(): TipoAlerta {

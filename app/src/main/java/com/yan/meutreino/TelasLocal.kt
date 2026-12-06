@@ -1,0 +1,414 @@
+package com.yan.meutreino
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+
+// ---------- Tela inicial: academia ou casa ----------
+
+@Composable
+fun TelaInicio(
+    treinos: Map<Local, List<Treino>>,
+    alerta: TipoAlerta,
+    onAbrir: (Local) -> Unit,
+    onAlterarAlerta: (TipoAlerta) -> Unit,
+    onTestarAlerta: (TipoAlerta) -> Unit
+) {
+    var mostrarConfig by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize()) {
+        Cabecalho("Meu Treino") {
+            IconButton(onClick = { mostrarConfig = true }) {
+                Icon(Icons.Filled.Settings, contentDescription = "Configurações")
+            }
+        }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Local.values().forEach { local ->
+                val n = treinos[local]?.size ?: 0
+                Card(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onAbrir(local) }
+                ) {
+                    Row(
+                        Modifier.padding(24.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(local.icone, fontSize = 40.sp)
+                        Spacer(Modifier.width(20.dp))
+                        Column {
+                            Text(
+                                local.titulo,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                when (n) {
+                                    0 -> "Nenhum treino ainda"
+                                    1 -> "1 treino"
+                                    else -> "$n treinos"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (mostrarConfig) {
+        DialogoConfig(
+            alerta = alerta,
+            onAlterar = onAlterarAlerta,
+            onTestar = onTestarAlerta,
+            onFechar = { mostrarConfig = false }
+        )
+    }
+}
+
+@Composable
+fun DialogoConfig(
+    alerta: TipoAlerta,
+    onAlterar: (TipoAlerta) -> Unit,
+    onTestar: (TipoAlerta) -> Unit,
+    onFechar: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onFechar,
+        title = { Text("Fim do descanso") },
+        text = {
+            Column {
+                val opcoes = listOf(
+                    TipoAlerta.SOM to "Tocar som",
+                    TipoAlerta.VIBRAR to "Apenas vibrar"
+                )
+                opcoes.forEach { (tipo, rotulo) ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .selectable(selected = alerta == tipo, onClick = { onAlterar(tipo) })
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = alerta == tipo, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(rotulo)
+                    }
+                }
+                TextButton(onClick = { onTestar(alerta) }) { Text("Testar") }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onFechar) { Text("OK") }
+        }
+    )
+}
+
+// ---------- Lista de treinos de um local ----------
+
+@Composable
+fun TelaLocal(
+    local: Local,
+    treinos: List<Treino>,
+    onVoltar: () -> Unit,
+    onAbrir: (Long) -> Unit,
+    onAdicionar: (String) -> Unit,
+    onRenomear: (Long, String) -> Unit,
+    onExcluir: (Long) -> Unit,
+    onReordenar: (List<Treino>) -> Unit
+) {
+    var criando by remember { mutableStateOf(false) }
+    var renomeando by remember { mutableStateOf<Treino?>(null) }
+    var excluindo by remember { mutableStateOf<Treino?>(null) }
+
+    Column(Modifier.fillMaxSize()) {
+        Cabecalho(local.titulo, onVoltar)
+
+        if (treinos.isEmpty()) {
+            Text(
+                "Nenhum treino ainda. Toque em \"Adicionar treino\" para criar o primeiro.",
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .weight(1f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            if (treinos.size > 1) {
+                Text(
+                    "Segure um treino e arraste para mudar a ordem.",
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            ListaReordenavel(
+                itens = treinos,
+                onReordenar = onReordenar,
+                modifier = Modifier.weight(1f)
+            ) { treino, arrastando ->
+                val cores = if (arrastando) {
+                    CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                } else {
+                    CardDefaults.cardColors()
+                }
+                Card(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onAbrir(treino.id) },
+                    colors = cores,
+                    elevation = CardDefaults.cardElevation(
+                        defaultElevation = if (arrastando) 8.dp else 1.dp
+                    )
+                ) {
+                    Row(
+                        Modifier.padding(start = 12.dp, top = 16.dp, bottom = 16.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Filled.Menu,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                treino.nome,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            val n = treino.exercicios.size
+                            Text(
+                                when (n) {
+                                    0 -> "Sem exercícios – toque para montar"
+                                    1 -> "1 exercício"
+                                    else -> "$n exercícios"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { renomeando = treino }) {
+                            Icon(Icons.Filled.Edit, contentDescription = "Renomear")
+                        }
+                        IconButton(onClick = { excluindo = treino }) {
+                            Icon(Icons.Filled.Delete, contentDescription = "Excluir")
+                        }
+                    }
+                }
+            }
+        }
+
+        Button(
+            onClick = { criando = true },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+                .height(56.dp)
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Adicionar treino", fontSize = 18.sp)
+        }
+    }
+
+    if (criando) {
+        DialogoTexto(
+            titulo = "Novo treino",
+            rotulo = "Nome (ex.: Peito, Pernas)",
+            inicial = "",
+            onConfirmar = {
+                onAdicionar(it)
+                criando = false
+            },
+            onCancelar = { criando = false }
+        )
+    }
+
+    val tRenomear = renomeando
+    if (tRenomear != null) {
+        DialogoTexto(
+            titulo = "Renomear treino",
+            rotulo = "Nome do treino",
+            inicial = tRenomear.nome,
+            onConfirmar = {
+                onRenomear(tRenomear.id, it)
+                renomeando = null
+            },
+            onCancelar = { renomeando = null }
+        )
+    }
+
+    val tExcluir = excluindo
+    if (tExcluir != null) {
+        AlertDialog(
+            onDismissRequest = { excluindo = null },
+            title = { Text("Excluir treino?") },
+            text = { Text("\"${tExcluir.nome}\" e todos os seus exercícios serão apagados.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onExcluir(tExcluir.id)
+                    excluindo = null
+                }) { Text("Excluir") }
+            },
+            dismissButton = {
+                TextButton(onClick = { excluindo = null }) { Text("Cancelar") }
+            }
+        )
+    }
+}
+
+/**
+ * Lista em que o usuário segura um item e arrasta para cima ou para baixo
+ * para mudar a ordem. A nova ordem é entregue em onReordenar ao soltar.
+ */
+@Composable
+fun ListaReordenavel(
+    itens: List<Treino>,
+    onReordenar: (List<Treino>) -> Unit,
+    modifier: Modifier = Modifier,
+    conteudo: @Composable (Treino, Boolean) -> Unit
+) {
+    var lista by remember(itens) { mutableStateOf(itens) }
+    var arrastandoId by remember { mutableStateOf<Long?>(null) }
+    var deslocamento by remember { mutableStateOf(0f) }
+    // Posição (topo) e altura de cada item, em pixels, dentro da lista.
+    val posicoes = remember { mutableMapOf<Long, Pair<Float, Int>>() }
+    val espacoPx = with(LocalDensity.current) { 12.dp.toPx() }
+    val haptic = LocalHapticFeedback.current
+    val onReordenarAtual by rememberUpdatedState(onReordenar)
+
+    Column(
+        modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .pointerInput(itens) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { pos ->
+                        val alvo = lista.firstOrNull { t ->
+                            val p = posicoes[t.id]
+                            p != null && pos.y >= p.first && pos.y <= p.first + p.second
+                        }
+                        if (alvo != null) {
+                            arrastandoId = alvo.id
+                            deslocamento = 0f
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                    },
+                    onDrag = arrastar@{ change, delta ->
+                        val id = arrastandoId ?: return@arrastar
+                        change.consume()
+                        deslocamento += delta.y
+                        val i = lista.indexOfFirst { it.id == id }
+                        if (i < 0) return@arrastar
+                        if (deslocamento > 0 && i < lista.lastIndex) {
+                            val h = (posicoes[lista[i + 1].id]?.second ?: 0) + espacoPx
+                            if (deslocamento > h / 2) {
+                                lista = lista.toMutableList().also { it.add(i + 1, it.removeAt(i)) }
+                                deslocamento -= h
+                            }
+                        } else if (deslocamento < 0 && i > 0) {
+                            val h = (posicoes[lista[i - 1].id]?.second ?: 0) + espacoPx
+                            if (-deslocamento > h / 2) {
+                                lista = lista.toMutableList().also { it.add(i - 1, it.removeAt(i)) }
+                                deslocamento += h
+                            }
+                        }
+                    },
+                    onDragEnd = {
+                        if (arrastandoId != null) {
+                            arrastandoId = null
+                            deslocamento = 0f
+                            onReordenarAtual(lista)
+                        }
+                    },
+                    onDragCancel = {
+                        if (arrastandoId != null) {
+                            arrastandoId = null
+                            deslocamento = 0f
+                            onReordenarAtual(lista)
+                        }
+                    }
+                )
+            }
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Spacer(Modifier.height(0.dp))
+        lista.forEach { item ->
+            key(item.id) {
+                val arrastando = item.id == arrastandoId
+                Box(
+                    Modifier
+                        .zIndex(if (arrastando) 1f else 0f)
+                        .onGloballyPositioned { c ->
+                            posicoes[item.id] = c.positionInParent().y to c.size.height
+                        }
+                        .graphicsLayer {
+                            translationY = if (arrastando) deslocamento else 0f
+                            val escala = if (arrastando) 1.03f else 1f
+                            scaleX = escala
+                            scaleY = escala
+                        }
+                ) {
+                    conteudo(item, arrastando)
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+    }
+}

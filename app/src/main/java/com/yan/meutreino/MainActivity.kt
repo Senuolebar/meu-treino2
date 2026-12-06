@@ -48,14 +48,17 @@ private val coresDoApp = darkColorScheme(
 
 sealed class Tela {
     object Inicio : Tela()
-    data class Treinar(val indice: Int) : Tela()
-    data class Executar(val indiceTreino: Int, val idExercicio: Long) : Tela()
+    data class Lista(val local: Local) : Tela()
+    data class Treinar(val local: Local, val idTreino: Long) : Tela()
+    data class Executar(val local: Local, val idTreino: Long, val idExercicio: Long) : Tela()
 }
 
 @Composable
 fun App(armazenamento: Armazenamento) {
     val context = LocalContext.current
-    var treinos by remember { mutableStateOf(armazenamento.carregarTreinos()) }
+    var treinos by remember {
+        mutableStateOf(Local.values().associateWith { armazenamento.carregarTreinos(it) })
+    }
     var alerta by remember { mutableStateOf(armazenamento.carregarAlerta()) }
     var tela by remember { mutableStateOf<Tela>(Tela.Inicio) }
     // Séries já feitas por exercício (vale para a sessão de hoje).
@@ -73,19 +76,20 @@ fun App(armazenamento: Armazenamento) {
         fimDescanso = null
     }
 
-    fun salvarTreino(indice: Int, novo: Treino) {
-        val lista = treinos.toMutableList()
-        lista[indice] = novo
-        treinos = lista
-        armazenamento.salvarTreinos(lista)
+    fun salvarLista(local: Local, lista: List<Treino>) {
+        treinos = treinos + (local to lista)
+        armazenamento.salvarTreinos(local, lista)
+    }
+
+    fun salvarTreino(local: Local, novo: Treino) {
+        salvarLista(local, treinos.getValue(local).map { if (it.id == novo.id) novo else it })
     }
 
     when (val atual = tela) {
         is Tela.Inicio -> TelaInicio(
             treinos = treinos,
             alerta = alerta,
-            onAbrir = { tela = Tela.Treinar(it) },
-            onRenomear = { i, nome -> salvarTreino(i, treinos[i].copy(nome = nome)) },
+            onAbrir = { tela = Tela.Lista(it) },
             onAlterarAlerta = {
                 alerta = it
                 armazenamento.salvarAlerta(it)
@@ -93,37 +97,70 @@ fun App(armazenamento: Armazenamento) {
             onTestarAlerta = { dispararAlerta(context, it) }
         )
 
-        is Tela.Treinar -> {
+        is Tela.Lista -> {
             BackHandler { tela = Tela.Inicio }
-            val treino = treinos[atual.indice]
-            TelaTreino(
-                treino = treino,
-                progresso = progresso,
+            val local = atual.local
+            val lista = treinos.getValue(local)
+            TelaLocal(
+                local = local,
+                treinos = lista,
                 onVoltar = { tela = Tela.Inicio },
-                onAbrirExercicio = { id -> tela = Tela.Executar(atual.indice, id) },
-                onSalvarExercicio = { ex ->
-                    val existe = treino.exercicios.any { it.id == ex.id }
-                    val novos = if (existe) {
-                        treino.exercicios.map { if (it.id == ex.id) ex else it }
-                    } else {
-                        treino.exercicios + ex
+                onAbrir = { id -> tela = Tela.Treinar(local, id) },
+                onAdicionar = { nome ->
+                    salvarLista(local, treinos.getValue(local) + Treino(System.currentTimeMillis(), nome))
+                },
+                onRenomear = { id, nome ->
+                    salvarLista(local, treinos.getValue(local).map { if (it.id == id) it.copy(nome = nome) else it })
+                },
+                onExcluir = { id ->
+                    val removido = treinos.getValue(local).firstOrNull { it.id == id }
+                    salvarLista(local, treinos.getValue(local).filter { it.id != id })
+                    if (removido != null) {
+                        progresso = progresso - removido.exercicios.map { it.id }.toSet()
                     }
-                    salvarTreino(atual.indice, treino.copy(exercicios = novos))
                 },
-                onExcluirExercicio = { id ->
-                    salvarTreino(atual.indice, treino.copy(exercicios = treino.exercicios.filter { it.id != id }))
-                    progresso = progresso - id
-                },
-                onReiniciar = { progresso = progresso - treino.exercicios.map { it.id }.toSet() }
+                onReordenar = { nova -> salvarLista(local, nova) }
             )
         }
 
-        is Tela.Executar -> {
-            val voltar: () -> Unit = { tela = Tela.Treinar(atual.indiceTreino) }
+        is Tela.Treinar -> {
+            val local = atual.local
+            val voltar: () -> Unit = { tela = Tela.Lista(local) }
             BackHandler { voltar() }
-            val treino = treinos[atual.indiceTreino]
-            val ex = treino.exercicios.firstOrNull { it.id == atual.idExercicio }
-            if (ex == null) {
+            val treino = treinos.getValue(local).firstOrNull { it.id == atual.idTreino }
+            if (treino == null) {
+                LaunchedEffect(Unit) { voltar() }
+            } else {
+                TelaTreino(
+                    treino = treino,
+                    progresso = progresso,
+                    onVoltar = voltar,
+                    onAbrirExercicio = { id -> tela = Tela.Executar(local, treino.id, id) },
+                    onSalvarExercicio = { ex ->
+                        val existe = treino.exercicios.any { it.id == ex.id }
+                        val novos = if (existe) {
+                            treino.exercicios.map { if (it.id == ex.id) ex else it }
+                        } else {
+                            treino.exercicios + ex
+                        }
+                        salvarTreino(local, treino.copy(exercicios = novos))
+                    },
+                    onExcluirExercicio = { id ->
+                        salvarTreino(local, treino.copy(exercicios = treino.exercicios.filter { it.id != id }))
+                        progresso = progresso - id
+                    },
+                    onReiniciar = { progresso = progresso - treino.exercicios.map { it.id }.toSet() }
+                )
+            }
+        }
+
+        is Tela.Executar -> {
+            val local = atual.local
+            val voltar: () -> Unit = { tela = Tela.Treinar(local, atual.idTreino) }
+            BackHandler { voltar() }
+            val treino = treinos.getValue(local).firstOrNull { it.id == atual.idTreino }
+            val ex = treino?.exercicios?.firstOrNull { it.id == atual.idExercicio }
+            if (treino == null || ex == null) {
                 LaunchedEffect(Unit) { voltar() }
             } else {
                 TelaExecucao(
@@ -147,7 +184,7 @@ fun App(armazenamento: Armazenamento) {
                         val novos = treino.exercicios.map {
                             if (it.id == ex.id) it.copy(descansoSeg = seg) else it
                         }
-                        salvarTreino(atual.indiceTreino, treino.copy(exercicios = novos))
+                        salvarTreino(local, treino.copy(exercicios = novos))
                     },
                     onRefazer = { progresso = progresso - ex.id }
                 )
