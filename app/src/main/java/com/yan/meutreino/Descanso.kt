@@ -3,36 +3,56 @@ package com.yan.meutreino
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 
 /**
  * Cronômetro de descanso que continua funcionando com o app em segundo plano
- * ou com a tela bloqueada: um alarme do sistema avisa no fim, e uma
- * notificação mostra a contagem regressiva.
+ * ou com a tela bloqueada.
+ *
+ * - Um serviço em primeiro plano (DescansoService) mostra a contagem
+ *   regressiva na notificação e avisa no fim.
+ * - Um alarme do sistema (FimDescansoReceiver) fica de reserva, caso o
+ *   serviço seja interrompido. O aviso nunca toca duas vezes.
  */
 object Descanso {
-    private const val CANAL_CONTAGEM = "descanso_contagem"
+    private const val CANAL_CONTAGEM = "descanso_contagem_v2"
     private const val CANAL_FIM = "descanso_fim"
-    private const val ID_NOTIFICACAO = 1001
+    const val ID_NOTIFICACAO = 1001
+    const val EXTRA_FIM = "fim"
+    const val EXTRA_NOME = "nome"
+
+    @Volatile
+    private var ultimoAvisado = 0L
 
     fun criarCanais(context: Context) {
         val gerenciador = context.getSystemService(NotificationManager::class.java)
+        gerenciador.deleteNotificationChannel("descanso_contagem")
+        // Importância padrão (sem som): assim o Android não a esconde
+        // na tela de bloqueio como faz com notificações "silenciosas".
         val contagem = NotificationChannel(
-            CANAL_CONTAGEM, "Contagem do descanso", NotificationManager.IMPORTANCE_LOW
+            CANAL_CONTAGEM, "Contagem do descanso", NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
             description = "Mostra o tempo de descanso restante"
             setSound(null, null)
             enableVibration(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         // Importância alta: aparece como pop-up no topo da tela.
         // O som e a vibração são feitos pelo próprio app, conforme a configuração.
@@ -42,16 +62,17 @@ object Descanso {
             description = "Avisa quando o descanso termina"
             setSound(null, null)
             enableVibration(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         gerenciador.createNotificationChannel(contagem)
         gerenciador.createNotificationChannel(fim)
     }
 
-    /** Agenda o aviso de fim do descanso e mostra a contagem na notificação. */
+    /** Começa (ou atualiza) o descanso que termina em [fim]. */
     fun agendar(context: Context, fim: Long, nomeExercicio: String) {
+        // Reserva: alarme do sistema.
         val alarmes = context.getSystemService(AlarmManager::class.java)
-        val pi = intentAlarme(context)
-        alarmes.cancel(pi)
+        val pi = intentAlarme(context, fim)
         val podeExato = Build.VERSION.SDK_INT < 31 || alarmes.canScheduleExactAlarms()
         if (podeExato) {
             alarmes.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fim, pi)
@@ -59,7 +80,50 @@ object Descanso {
             alarmes.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fim, pi)
         }
 
-        val notificacao = NotificationCompat.Builder(context, CANAL_CONTAGEM)
+        // Principal: serviço com a contagem na notificação.
+        val intent = Intent(context, DescansoService::class.java)
+            .putExtra(EXTRA_FIM, fim)
+            .putExtra(EXTRA_NOME, nomeExercicio)
+        try {
+            ContextCompat.startForegroundService(context, intent)
+        } catch (e: Exception) {
+            // Se o sistema não deixar iniciar o serviço, mostra só a notificação.
+            mostrar(context, notificacaoContagem(context, fim, nomeExercicio))
+        }
+    }
+
+    /** Cancela o descanso (pular descanso, próximo exercício etc.). */
+    fun cancelar(context: Context) {
+        context.getSystemService(AlarmManager::class.java).cancel(intentAlarme(context, 0L))
+        context.stopService(Intent(context, DescansoService::class.java))
+        cancelarNotificacao(context)
+    }
+
+    fun cancelarNotificacao(context: Context) {
+        NotificationManagerCompat.from(context).cancel(ID_NOTIFICACAO)
+    }
+
+    /**
+     * Toca o aviso (som ou vibração) e, se o app não estiver na tela, mostra o
+     * pop-up. Chamado pelo serviço e pelo alarme de reserva: só o primeiro
+     * que chegar avisa.
+     */
+    fun avisarFim(context: Context, fim: Long) {
+        synchronized(this) {
+            if (fim != 0L && ultimoAvisado == fim) return
+            ultimoAvisado = fim
+        }
+        context.getSystemService(AlarmManager::class.java).cancel(intentAlarme(context, 0L))
+        dispararAlerta(context, Armazenamento(context).carregarAlerta())
+        if (MainActivity.emPrimeiroPlano) {
+            cancelarNotificacao(context)
+        } else {
+            mostrarFim(context)
+        }
+    }
+
+    fun notificacaoContagem(context: Context, fim: Long, nomeExercicio: String): Notification =
+        NotificationCompat.Builder(context, CANAL_CONTAGEM)
             .setSmallIcon(R.drawable.ic_notificacao)
             .setContentTitle("Descansando · $nomeExercicio")
             .setContentText("Toque para voltar ao treino")
@@ -70,25 +134,13 @@ object Descanso {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(intentAbrirApp(context))
             .build()
-        mostrar(context, notificacao)
-    }
 
-    /** Cancela o descanso (pular descanso, próximo exercício etc.). */
-    fun cancelar(context: Context) {
-        context.getSystemService(AlarmManager::class.java).cancel(intentAlarme(context))
-        cancelarNotificacao(context)
-    }
-
-    fun cancelarNotificacao(context: Context) {
-        NotificationManagerCompat.from(context).cancel(ID_NOTIFICACAO)
-    }
-
-    /** Pop-up avisando que o descanso acabou (quando o app não está na tela). */
-    fun mostrarFim(context: Context) {
+    private fun mostrarFim(context: Context) {
         val notificacao = NotificationCompat.Builder(context, CANAL_FIM)
             .setSmallIcon(R.drawable.ic_notificacao)
             .setContentTitle("Descanso terminado!")
@@ -104,7 +156,7 @@ object Descanso {
     }
 
     @SuppressLint("MissingPermission")
-    private fun mostrar(context: Context, notificacao: android.app.Notification) {
+    private fun mostrar(context: Context, notificacao: Notification) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -114,11 +166,11 @@ object Descanso {
         NotificationManagerCompat.from(context).notify(ID_NOTIFICACAO, notificacao)
     }
 
-    private fun intentAlarme(context: Context): PendingIntent =
+    private fun intentAlarme(context: Context, fim: Long): PendingIntent =
         PendingIntent.getBroadcast(
             context,
             0,
-            Intent(context, FimDescansoReceiver::class.java),
+            Intent(context, FimDescansoReceiver::class.java).putExtra(EXTRA_FIM, fim),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -136,15 +188,82 @@ object Descanso {
     }
 }
 
-/** Recebe o alarme do fim do descanso, mesmo com o app fechado. */
+/** Serviço que mantém a contagem do descanso viva com o app em segundo plano. */
+class DescansoService : Service() {
+    private val handler = Handler(Looper.getMainLooper())
+    private var fim = 0L
+    private var wakeLock: PowerManager.WakeLock? = null
+    private val terminarRunnable = Runnable { terminar() }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        fim = intent?.getLongExtra(Descanso.EXTRA_FIM, 0L) ?: 0L
+        val nome = intent?.getStringExtra(Descanso.EXTRA_NOME) ?: ""
+        val notificacao = Descanso.notificacaoContagem(this, fim, nome)
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(
+                    Descanso.ID_NOTIFICACAO,
+                    notificacao,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(Descanso.ID_NOTIFICACAO, notificacao)
+            }
+        } catch (e: Exception) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val restante = fim - System.currentTimeMillis()
+        if (restante <= 0) {
+            terminar()
+            return START_NOT_STICKY
+        }
+
+        // Mantém o processador acordado até o fim do descanso (tela bloqueada).
+        liberarWakeLock()
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MeuTreino:descanso")
+            .apply { acquire(restante + 15_000L) }
+
+        handler.removeCallbacks(terminarRunnable)
+        handler.postDelayed(terminarRunnable, restante)
+        return START_NOT_STICKY
+    }
+
+    private fun terminar() {
+        handler.removeCallbacks(terminarRunnable)
+        if (Build.VERSION.SDK_INT >= 24) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+        Descanso.avisarFim(applicationContext, fim)
+        liberarWakeLock()
+        stopSelf()
+    }
+
+    private fun liberarWakeLock() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(terminarRunnable)
+        liberarWakeLock()
+        super.onDestroy()
+    }
+}
+
+/** Alarme de reserva do fim do descanso. */
 class FimDescansoReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
-        dispararAlerta(app, Armazenamento(app).carregarAlerta())
-        if (MainActivity.emPrimeiroPlano) {
-            Descanso.cancelarNotificacao(app)
-        } else {
-            Descanso.mostrarFim(app)
-        }
+        val fim = intent.getLongExtra(Descanso.EXTRA_FIM, 0L)
+        app.stopService(Intent(app, DescansoService::class.java))
+        Descanso.avisarFim(app, fim)
     }
 }
