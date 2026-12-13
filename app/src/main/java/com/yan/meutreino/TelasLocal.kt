@@ -1,5 +1,19 @@
 package com.yan.meutreino
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
@@ -76,6 +90,7 @@ fun TelaInicio(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            AvisoNotificacoes()
             Local.values().forEach { local ->
                 val n = treinos[local]?.size ?: 0
                 Card(
@@ -413,5 +428,87 @@ fun <T> ListaReordenavel(
             }
         }
         Spacer(Modifier.height(4.dp))
+    }
+}
+
+// ---------- Aviso de notificações desativadas ----------
+
+private fun notificacoesAtivas(context: Context): Boolean =
+    NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+private fun abrirConfiguracoesNotificacao(context: Context) {
+    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(intent)
+    } catch (e: Exception) {
+        val detalhes = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null)
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(detalhes)
+        } catch (e2: Exception) {
+            // Nada a fazer.
+        }
+    }
+}
+
+/**
+ * Mostra um aviso quando as notificações estão desligadas, com um botão que
+ * pede a permissão e, se o celular bloquear o pedido, abre as configurações.
+ */
+@Composable
+fun AvisoNotificacoes() {
+    val context = LocalContext.current
+    var ativas by remember { mutableStateOf(notificacoesAtivas(context)) }
+
+    // Confere de novo sempre que o usuário volta para o app.
+    val dono = LocalLifecycleOwner.current
+    DisposableEffect(dono) {
+        val observador = LifecycleEventObserver { _, evento ->
+            if (evento == Lifecycle.Event.ON_RESUME) ativas = notificacoesAtivas(context)
+        }
+        dono.lifecycle.addObserver(observador)
+        onDispose { dono.lifecycle.removeObserver(observador) }
+    }
+
+    val pedirPermissao = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { concedida ->
+        ativas = notificacoesAtivas(context)
+        if (!concedida || !ativas) abrirConfiguracoesNotificacao(context)
+    }
+
+    if (ativas) return
+
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(
+                "⚠️ Notificações desativadas",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Sem elas, a contagem do descanso não aparece fora do app nem na tela de bloqueio.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    pedirPermissao.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    abrirConfiguracoesNotificacao(context)
+                }
+            }) {
+                Text("Ativar notificações")
+            }
+        }
     }
 }
