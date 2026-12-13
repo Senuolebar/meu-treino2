@@ -1,6 +1,10 @@
 package com.yan.meutreino
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -21,8 +25,33 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        /** true enquanto o app está aberto na tela. */
+        @Volatile
+        var emPrimeiroPlano = false
+    }
+
+    private val pedirPermissaoNotificacao =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    override fun onResume() {
+        super.onResume()
+        emPrimeiroPlano = true
+    }
+
+    override fun onPause() {
+        emPrimeiroPlano = false
+        super.onPause()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Descanso.criarCanais(this)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pedirPermissaoNotificacao.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         val armazenamento = Armazenamento(this)
         setContent {
             MaterialTheme(colorScheme = coresDoApp) {
@@ -70,14 +99,14 @@ fun App(armazenamento: Armazenamento) {
     var progresso by remember { mutableStateOf(mapOf<Long, Int>()) }
     // Momento em que o descanso termina (null = sem descanso em andamento).
     var fimDescanso by remember { mutableStateOf<Long?>(null) }
-    val alertaAtual by rememberUpdatedState(alerta)
 
-    // Dispara o som/vibração no fim do descanso, mesmo se o usuário mudar de tela.
+    // Limpa o descanso da tela quando ele termina. O som/vibração e a
+    // notificação são feitos pelo alarme do sistema (Descanso.kt), que
+    // funciona também com o app em segundo plano.
     LaunchedEffect(fimDescanso) {
         val fim = fimDescanso ?: return@LaunchedEffect
         val espera = fim - System.currentTimeMillis()
         if (espera > 0) delay(espera)
-        dispararAlerta(context, alertaAtual)
         fimDescanso = null
     }
 
@@ -160,6 +189,7 @@ fun App(armazenamento: Armazenamento) {
                         if (primeiro != null) {
                             progresso = progresso - treino.exercicios.map { it.id }.toSet()
                             fimDescanso = null
+                            Descanso.cancelar(context)
                             tela = Tela.Executar(local, treino.id, primeiro.id, sequencia = true)
                         }
                     },
@@ -199,6 +229,7 @@ fun App(armazenamento: Armazenamento) {
                         if (prox != null) {
                             progresso = progresso - prox.id
                             fimDescanso = null
+                            Descanso.cancelar(context)
                             tela = Tela.Executar(local, treino.id, prox.id, sequencia = true)
                         }
                     },
@@ -206,14 +237,27 @@ fun App(armazenamento: Armazenamento) {
                         val feitas = (progresso[ex.id] ?: 0) + 1
                         progresso = progresso + (ex.id to feitas)
                         if (ex.descansoSeg > 0) {
-                            fimDescanso = System.currentTimeMillis() + ex.descansoSeg * 1000L
+                            val fim = System.currentTimeMillis() + ex.descansoSeg * 1000L
+                            fimDescanso = fim
+                            Descanso.agendar(context, fim, ex.nome)
                         }
                     },
                     onMais30 = {
                         val base = fimDescanso ?: System.currentTimeMillis()
-                        fimDescanso = base + 30_000L
+                        val fim = base + 30_000L
+                        fimDescanso = fim
+                        Descanso.agendar(context, fim, ex.nome)
                     },
-                    onPular = { fimDescanso = null },
+                    onPular = {
+                        fimDescanso = null
+                        Descanso.cancelar(context)
+                    },
+                    onAlterarPeso = { kg ->
+                        val novos = treino.exercicios.map {
+                            if (it.id == ex.id) it.copy(pesoKg = kg) else it
+                        }
+                        salvarTreino(local, treino.copy(exercicios = novos))
+                    },
                     onAlterarDescanso = { seg ->
                         val novos = treino.exercicios.map {
                             if (it.id == ex.id) it.copy(descansoSeg = seg) else it

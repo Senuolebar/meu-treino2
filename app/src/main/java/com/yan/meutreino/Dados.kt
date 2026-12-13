@@ -9,7 +9,8 @@ data class Exercicio(
     val nome: String,
     val series: Int,
     val repeticoes: Int,
-    val descansoSeg: Int
+    val descansoSeg: Int,
+    val pesoKg: Double = 0.0
 )
 
 data class Treino(
@@ -52,7 +53,8 @@ class Armazenamento(context: Context) {
                             nome = e.getString("nome"),
                             series = e.getInt("series"),
                             repeticoes = e.getInt("repeticoes"),
-                            descansoSeg = e.getInt("descanso")
+                            descansoSeg = e.getInt("descanso"),
+                            pesoKg = e.optDouble("peso", 0.0)
                         )
                     }
                     lista.add(Treino(t.getLong("id"), t.getString("nome"), exercicios))
@@ -75,6 +77,7 @@ class Armazenamento(context: Context) {
                 obj.put("series", e.series)
                 obj.put("repeticoes", e.repeticoes)
                 obj.put("descanso", e.descansoSeg)
+                obj.put("peso", e.pesoKg)
                 exArr.put(obj)
             }
             val tObj = JSONObject()
@@ -99,5 +102,15 @@ class Armazenamento(context: Context) {
         prefs.edit().putString("alerta", alerta.name).apply()
     }
 }
+
+/** 20.0 -> "20 kg"; 22.5 -> "22,5 kg". */
+fun formatarPeso(kg: Double): String {
+    val inteiro = kg.toLong()
+    val texto = if (kg == inteiro.toDouble()) "$inteiro" else "%.1f".format(kg).replace('.', ',')
+    return "$texto kg"
+}
+
+/** Converte o texto digitado ("22,5" ou "22.5") em número. */
+fun lerPeso(texto: String): Double? = texto.replace(',', '.').toDoubleOrNull()
 
 fun formatarTempo(segundos: Long): String = "%d:%02d".format(segundos / 60, segundos % 60)

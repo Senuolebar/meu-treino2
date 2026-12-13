@@ -210,7 +210,9 @@ fun TelaTreino(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                "${ex.series} séries × ${ex.repeticoes} reps · descanso ${formatarTempo(ex.descansoSeg.toLong())}",
+                                "${ex.series} séries × ${ex.repeticoes} reps" +
+                                    (if (ex.pesoKg > 0) " · ${formatarPeso(ex.pesoKg)}" else "") +
+                                    " · descanso ${formatarTempo(ex.descansoSeg.toLong())}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -322,14 +324,21 @@ fun DialogoExercicio(
     var series by remember { mutableStateOf(inicial?.series?.toString() ?: "4") }
     var reps by remember { mutableStateOf(inicial?.repeticoes?.toString() ?: "12") }
     var descanso by remember { mutableStateOf(inicial?.descansoSeg?.toString() ?: "60") }
+    var peso by remember {
+        mutableStateOf(
+            inicial?.pesoKg?.takeIf { it > 0 }?.let { formatarPeso(it).removeSuffix(" kg") } ?: ""
+        )
+    }
 
     val s = series.toIntOrNull()
     val r = reps.toIntOrNull()
     val d = descanso.toIntOrNull()
+    val kg = if (peso.isBlank()) 0.0 else lerPeso(peso)
     val valido = nome.isNotBlank() &&
         s != null && s in 1..99 &&
         r != null && r in 1..999 &&
-        d != null && d in 0..3600
+        d != null && d in 0..3600 &&
+        kg != null && kg >= 0.0 && kg <= 2000.0
 
     AlertDialog(
         onDismissRequest = onCancelar,
@@ -345,20 +354,30 @@ fun DialogoExercicio(
                 CampoNumero("Séries", series) { series = it }
                 CampoNumero("Repetições", reps) { reps = it }
                 CampoNumero("Descanso (segundos)", descanso) { descanso = it }
+                OutlinedTextField(
+                    value = peso,
+                    onValueChange = { novo ->
+                        peso = novo.filter { it.isDigit() || it == ',' || it == '.' }.take(6)
+                    },
+                    label = { Text("Carga em kg (opcional)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                )
             }
         },
         confirmButton = {
             TextButton(
                 enabled = valido,
                 onClick = {
-                    if (s != null && r != null && d != null) {
+                    if (s != null && r != null && d != null && kg != null) {
                         onSalvar(
                             Exercicio(
                                 id = inicial?.id ?: System.currentTimeMillis(),
                                 nome = nome.trim(),
                                 series = s,
                                 repeticoes = r,
-                                descansoSeg = d
+                                descansoSeg = d,
+                                pesoKg = kg
                             )
                         )
                     }
@@ -392,9 +411,11 @@ fun TelaExecucao(
     onMais30: () -> Unit,
     onPular: () -> Unit,
     onAlterarDescanso: (Int) -> Unit,
+    onAlterarPeso: (Double) -> Unit,
     onRefazer: () -> Unit,
     onProximo: () -> Unit
 ) {
+    var editandoPeso by remember { mutableStateOf(false) }
     // Mantém a tela acesa enquanto o usuário está treinando.
     val context = LocalContext.current
     DisposableEffect(Unit) {
@@ -446,6 +467,30 @@ fun TelaExecucao(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (!treinoFinalizado) {
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = {
+                        onAlterarPeso((exercicio.pesoKg - 1.0).coerceAtLeast(0.0))
+                    }) { Text("−1") }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        if (exercicio.pesoKg > 0) "🏋️ ${formatarPeso(exercicio.pesoKg)}" else "🏋️ Sem carga",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { editandoPeso = true }
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    OutlinedButton(onClick = {
+                        onAlterarPeso((exercicio.pesoKg + 1.0).coerceAtMost(2000.0))
+                    }) { Text("+1") }
+                }
+                Text(
+                    "Toque na carga para digitar o valor",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Spacer(Modifier.height(16.dp))
 
             if (treinoFinalizado) {
@@ -590,5 +635,41 @@ fun TelaExecucao(
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    if (editandoPeso) {
+        var texto by remember {
+            mutableStateOf(
+                if (exercicio.pesoKg > 0) formatarPeso(exercicio.pesoKg).removeSuffix(" kg") else ""
+            )
+        }
+        val valor = if (texto.isBlank()) 0.0 else lerPeso(texto)
+        AlertDialog(
+            onDismissRequest = { editandoPeso = false },
+            title = { Text("Carga (kg)") },
+            text = {
+                OutlinedTextField(
+                    value = texto,
+                    onValueChange = { novo ->
+                        texto = novo.filter { it.isDigit() || it == ',' || it == '.' }.take(6)
+                    },
+                    label = { Text("Ex.: 22,5") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = valor != null && valor in 0.0..2000.0,
+                    onClick = {
+                        if (valor != null) onAlterarPeso(valor)
+                        editandoPeso = false
+                    }
+                ) { Text("Salvar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editandoPeso = false }) { Text("Cancelar") }
+            }
+        )
     }
 }
