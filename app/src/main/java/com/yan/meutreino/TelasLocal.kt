@@ -126,6 +126,17 @@ fun TelaInicio(
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
+        Text(
+            "Versão ${BuildConfig.VERSION_NAME}",
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(16.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
     if (mostrarConfig) {
         DialogoConfig(
             alerta = alerta,
@@ -166,6 +177,8 @@ fun DialogoConfig(
                     }
                 }
                 TextButton(onClick = { onTestar(alerta) }) { Text("Testar") }
+                Spacer(Modifier.height(8.dp))
+                SecaoNotificacoes()
             }
         },
         confirmButton = {
@@ -433,8 +446,13 @@ fun <T> ListaReordenavel(
 
 // ---------- Aviso de notificações desativadas ----------
 
-private fun notificacoesAtivas(context: Context): Boolean =
-    NotificationManagerCompat.from(context).areNotificationsEnabled()
+fun notificacoesAtivas(context: Context): Boolean {
+    val ativadas = NotificationManagerCompat.from(context).areNotificationsEnabled()
+    val permissao = Build.VERSION.SDK_INT < 33 ||
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+    return ativadas && permissao
+}
 
 private fun abrirConfiguracoesNotificacao(context: Context) {
     val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
@@ -510,5 +528,41 @@ fun AvisoNotificacoes() {
                 Text("Ativar notificações")
             }
         }
+    }
+}
+
+/** Status das notificações + botão para ativar (fica dentro da engrenagem). */
+@Composable
+fun SecaoNotificacoes() {
+    val context = LocalContext.current
+    var ativas by remember { mutableStateOf(notificacoesAtivas(context)) }
+    val dono = LocalLifecycleOwner.current
+    DisposableEffect(dono) {
+        val observador = LifecycleEventObserver { _, evento ->
+            if (evento == Lifecycle.Event.ON_RESUME) ativas = notificacoesAtivas(context)
+        }
+        dono.lifecycle.addObserver(observador)
+        onDispose { dono.lifecycle.removeObserver(observador) }
+    }
+    val pedirPermissao = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { concedida ->
+        ativas = notificacoesAtivas(context)
+        if (!concedida || !ativas) abrirConfiguracoesNotificacao(context)
+    }
+
+    Text("Notificações", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+    Text(
+        if (ativas) "✅ Ativadas" else "⚠️ Desativadas",
+        style = MaterialTheme.typography.bodyMedium
+    )
+    TextButton(onClick = {
+        if (!ativas && Build.VERSION.SDK_INT >= 33) {
+            pedirPermissao.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            abrirConfiguracoesNotificacao(context)
+        }
+    }) {
+        Text(if (ativas) "Abrir configurações" else "Ativar notificações")
     }
 }

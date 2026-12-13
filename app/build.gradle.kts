@@ -11,8 +11,10 @@ android {
         applicationId = "com.yan.meutreino"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // Número da versão = número da compilação no GitHub (aumenta sozinho).
+        val numero = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionCode = numero
+        versionName = "1.$numero"
     }
 
     buildTypes {
@@ -29,6 +31,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.14"
