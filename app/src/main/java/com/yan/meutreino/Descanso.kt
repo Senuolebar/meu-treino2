@@ -41,6 +41,24 @@ object Descanso {
     @Volatile
     private var ultimoAvisado = 0L
 
+    /** Guarda os últimos eventos do descanso para diagnóstico (visível na engrenagem). */
+    fun registrar(context: Context, evento: String) {
+        try {
+            val prefs = context.getSharedPreferences("diagnostico", Context.MODE_PRIVATE)
+            val hora = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT)
+                .format(java.util.Date())
+            val linhas = (prefs.getString("eventos", "") ?: "").lines().filter { it.isNotBlank() }
+            val novas = (linhas + "$hora  $evento").takeLast(15)
+            prefs.edit().putString("eventos", novas.joinToString("\n")).apply()
+        } catch (e: Exception) {
+            // Diagnóstico nunca pode atrapalhar o app.
+        }
+    }
+
+    fun lerRegistro(context: Context): String =
+        context.getSharedPreferences("diagnostico", Context.MODE_PRIVATE)
+            .getString("eventos", "") ?: ""
+
     fun criarCanais(context: Context) {
         val gerenciador = context.getSystemService(NotificationManager::class.java)
         gerenciador.deleteNotificationChannel("descanso_contagem")
@@ -74,10 +92,17 @@ object Descanso {
         val alarmes = context.getSystemService(AlarmManager::class.java)
         val pi = intentAlarme(context, fim)
         val podeExato = Build.VERSION.SDK_INT < 31 || alarmes.canScheduleExactAlarms()
-        if (podeExato) {
-            alarmes.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fim, pi)
-        } else {
-            alarmes.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fim, pi)
+        try {
+            if (podeExato) {
+                // Tipo "despertador": prioridade máxima no sistema.
+                alarmes.setAlarmClock(AlarmManager.AlarmClockInfo(fim, intentAbrirApp(context)), pi)
+                registrar(context, "Alarme (despertador) agendado")
+            } else {
+                alarmes.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fim, pi)
+                registrar(context, "Alarme comum agendado (sem permissão de alarme exato)")
+            }
+        } catch (e: Exception) {
+            registrar(context, "ERRO ao agendar alarme: ${e.javaClass.simpleName}")
         }
 
         // Principal: serviço com a contagem na notificação.
@@ -86,7 +111,9 @@ object Descanso {
             .putExtra(EXTRA_NOME, nomeExercicio)
         try {
             ContextCompat.startForegroundService(context, intent)
+            registrar(context, "Serviço solicitado (${(fim - System.currentTimeMillis()) / 1000}s)")
         } catch (e: Exception) {
+            registrar(context, "ERRO ao iniciar serviço: ${e.javaClass.simpleName}")
             // Se o sistema não deixar iniciar o serviço, mostra só a notificação.
             mostrar(context, notificacaoContagem(context, fim, nomeExercicio))
         }
@@ -94,6 +121,7 @@ object Descanso {
 
     /** Cancela o descanso (pular descanso, próximo exercício etc.). */
     fun cancelar(context: Context) {
+        registrar(context, "Descanso cancelado")
         context.getSystemService(AlarmManager::class.java).cancel(intentAlarme(context, 0L))
         context.stopService(Intent(context, DescansoService::class.java))
         cancelarNotificacao(context)
@@ -113,6 +141,8 @@ object Descanso {
             if (fim != 0L && ultimoAvisado == fim) return
             ultimoAvisado = fim
         }
+        val atraso = (System.currentTimeMillis() - fim) / 1000
+        registrar(context, "AVISO disparado (atraso ${atraso}s, app ${if (MainActivity.emPrimeiroPlano) "aberto" else "fora da tela"})")
         context.getSystemService(AlarmManager::class.java).cancel(intentAlarme(context, 0L))
         dispararAlerta(context, Armazenamento(context).carregarAlerta())
         if (MainActivity.emPrimeiroPlano) {
@@ -201,6 +231,7 @@ class DescansoService : Service() {
         fim = intent?.getLongExtra(Descanso.EXTRA_FIM, 0L) ?: 0L
         val nome = intent?.getStringExtra(Descanso.EXTRA_NOME) ?: ""
         val notificacao = Descanso.notificacaoContagem(this, fim, nome)
+        Descanso.registrar(this, "Serviço iniciou")
         try {
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(
@@ -212,6 +243,7 @@ class DescansoService : Service() {
                 startForeground(Descanso.ID_NOTIFICACAO, notificacao)
             }
         } catch (e: Exception) {
+            Descanso.registrar(this, "ERRO no serviço (startForeground): ${e.javaClass.simpleName}")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -252,6 +284,9 @@ class DescansoService : Service() {
     }
 
     override fun onDestroy() {
+        if (fim > System.currentTimeMillis() + 1000) {
+            Descanso.registrar(this, "Serviço encerrado antes do fim")
+        }
         handler.removeCallbacks(terminarRunnable)
         liberarWakeLock()
         super.onDestroy()
@@ -263,6 +298,7 @@ class FimDescansoReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
         val fim = intent.getLongExtra(Descanso.EXTRA_FIM, 0L)
+        Descanso.registrar(app, "Alarme de reserva recebido")
         app.stopService(Intent(app, DescansoService::class.java))
         Descanso.avisarFim(app, fim)
     }

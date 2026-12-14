@@ -158,7 +158,7 @@ fun DialogoConfig(
         onDismissRequest = onFechar,
         title = { Text("Fim do descanso") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 val opcoes = listOf(
                     TipoAlerta.SOM to "Tocar som",
                     TipoAlerta.VIBRAR to "Apenas vibrar"
@@ -179,6 +179,8 @@ fun DialogoConfig(
                 TextButton(onClick = { onTestar(alerta) }) { Text("Testar") }
                 Spacer(Modifier.height(8.dp))
                 SecaoNotificacoes()
+                Spacer(Modifier.height(8.dp))
+                SecaoDiagnostico()
             }
         },
         confirmButton = {
@@ -564,5 +566,23 @@ fun SecaoNotificacoes() {
         }
     }) {
         Text(if (ativas) "Abrir configurações" else "Ativar notificações")
+    }
+}
+
+/** Últimos eventos do cronômetro de descanso, para encontrar problemas. */
+@Composable
+fun SecaoDiagnostico() {
+    val context = LocalContext.current
+    var aberto by remember { mutableStateOf(false) }
+    TextButton(onClick = { aberto = !aberto }) {
+        Text(if (aberto) "Ocultar diagnóstico" else "Ver diagnóstico do descanso")
+    }
+    if (aberto) {
+        val texto = Descanso.lerRegistro(context).ifBlank { "Nenhum evento ainda." }
+        Text(
+            texto,
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+        )
     }
 }
