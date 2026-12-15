@@ -207,31 +207,32 @@ fun App(armazenamento: Armazenamento) {
             if (treino == null || ex == null) {
                 LaunchedEffect(Unit) { voltar() }
             } else {
-                val info = if (atual.sequencia) {
-                    val idx = treino.exercicios.indexOfFirst { it.id == ex.id }
-                    InfoSequencia(
-                        posicao = idx + 1,
-                        total = treino.exercicios.size,
-                        nomeTreino = treino.nome,
-                        proximo = treino.exercicios.getOrNull(idx + 1)
-                    )
-                } else {
-                    null
+                val lista = treino.exercicios
+                val idx = lista.indexOfFirst { it.id == ex.id }
+                val pendentes = lista.filter {
+                    it.id != ex.id && (progresso[it.id] ?: 0) < it.series
                 }
+                // Próximo pendente seguindo a ordem da lista, voltando ao início.
+                val proximo = (1 until lista.size)
+                    .map { lista[(idx + it) % lista.size] }
+                    .firstOrNull { p -> pendentes.any { it.id == p.id } }
+                val info = InfoSequencia(
+                    posicao = idx + 1,
+                    total = lista.size,
+                    nomeTreino = treino.nome,
+                    proximo = proximo,
+                    pendentes = pendentes
+                )
                 TelaExecucao(
                     exercicio = ex,
                     seriesFeitas = progresso[ex.id] ?: 0,
                     fimDescanso = fimDescanso,
                     sequencia = info,
                     onVoltar = voltar,
-                    onProximo = {
-                        val prox = info?.proximo
-                        if (prox != null) {
-                            progresso = progresso - prox.id
-                            fimDescanso = null
-                            Descanso.cancelar(context)
-                            tela = Tela.Executar(local, treino.id, prox.id, sequencia = true)
-                        }
+                    onIrPara = { id ->
+                        fimDescanso = null
+                        Descanso.cancelar(context)
+                        tela = Tela.Executar(local, treino.id, id, sequencia = true)
                     },
                     onConcluirSerie = {
                         val feitas = (progresso[ex.id] ?: 0) + 1

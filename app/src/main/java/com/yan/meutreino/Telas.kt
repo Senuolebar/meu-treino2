@@ -3,6 +3,8 @@ package com.yan.meutreino
 import android.app.Activity
 import android.view.WindowManager
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -382,7 +384,10 @@ data class InfoSequencia(
     val posicao: Int,
     val total: Int,
     val nomeTreino: String,
-    val proximo: Exercicio?
+    /** Próximo exercício pendente na ordem da lista (volta ao início). */
+    val proximo: Exercicio?,
+    /** Exercícios do treino ainda não concluídos (sem o atual). */
+    val pendentes: List<Exercicio>
 )
 
 @Composable
@@ -390,7 +395,7 @@ fun TelaExecucao(
     exercicio: Exercicio,
     seriesFeitas: Int,
     fimDescanso: Long?,
-    sequencia: InfoSequencia?,
+    sequencia: InfoSequencia,
     onVoltar: () -> Unit,
     onConcluirSerie: () -> Unit,
     onMais30: () -> Unit,
@@ -398,9 +403,10 @@ fun TelaExecucao(
     onAlterarDescanso: (Int) -> Unit,
     onAlterarPeso: (Double) -> Unit,
     onRefazer: () -> Unit,
-    onProximo: () -> Unit
+    onIrPara: (Long) -> Unit
 ) {
     var editandoPeso by remember { mutableStateOf(false) }
+    var escolhendo by remember { mutableStateOf(false) }
     // Mantém a tela acesa enquanto o usuário está treinando.
     val context = LocalContext.current
     DisposableEffect(Unit) {
@@ -428,8 +434,7 @@ fun TelaExecucao(
     } else {
         0L
     }
-    val treinoFinalizado = sequencia != null && sequencia.proximo == null &&
-        restantes == 0 && !descansando
+    val treinoFinalizado = sequencia.proximo == null && restantes == 0 && !descansando
 
     Column(Modifier.fillMaxSize()) {
         Cabecalho(exercicio.nome, onVoltar)
@@ -439,7 +444,7 @@ fun TelaExecucao(
                 .padding(horizontal = 24.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (sequencia != null) {
+            run {
                 Text(
                     "${sequencia.nomeTreino} · exercício ${sequencia.posicao} de ${sequencia.total}",
                     style = MaterialTheme.typography.titleSmall,
@@ -483,7 +488,7 @@ fun TelaExecucao(
                 Text("🏆", fontSize = 72.sp)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Treino ${sequencia?.nomeTreino ?: ""} finalizado!",
+                    "Treino ${sequencia.nomeTreino} finalizado!",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     color = Verde,
@@ -510,7 +515,7 @@ fun TelaExecucao(
                     color = Verde,
                     textAlign = TextAlign.Center
                 )
-                val proximo = sequencia?.proximo
+                val proximo = sequencia.proximo
                 if (proximo != null) {
                     Spacer(Modifier.height(8.dp))
                     Text(
@@ -585,16 +590,28 @@ fun TelaExecucao(
                     // Última série feita: aguarda o fim do descanso.
                 }
 
-                sequencia != null && sequencia.proximo != null -> Button(
-                    onClick = onProximo,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(72.dp)
-                ) {
-                    Text("Próximo exercício  ▶", fontSize = 22.sp)
+                sequencia.proximo != null -> {
+                    val proximo = sequencia.proximo!!
+                    Button(
+                        onClick = { onIrPara(proximo.id) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(72.dp)
+                    ) {
+                        Text("Próximo exercício  ▶", fontSize = 22.sp)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { escolhendo = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                    ) {
+                        Text("Escolher outro exercício", fontSize = 18.sp)
+                    }
                 }
 
-                sequencia != null -> Button(
+                else -> Button(
                     onClick = onVoltar,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -602,24 +619,48 @@ fun TelaExecucao(
                 ) {
                     Text("Voltar ao treino", fontSize = 20.sp)
                 }
-
-                else -> {
-                    OutlinedButton(onClick = onRefazer, modifier = Modifier.fillMaxWidth()) {
-                        Text("Refazer exercício")
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Button(
-                        onClick = onVoltar,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(64.dp)
-                    ) {
-                        Text("Voltar ao treino", fontSize = 20.sp)
-                    }
-                }
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    if (escolhendo) {
+        AlertDialog(
+            onDismissRequest = { escolhendo = false },
+            title = { Text("Escolher exercício") },
+            text = {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    sequencia.pendentes.forEach { ex ->
+                        Card(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    escolhendo = false
+                                    onIrPara(ex.id)
+                                }
+                        ) {
+                            Text(
+                                ex.nome,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { escolhendo = false }) { Text("Cancelar") }
+            }
+        )
     }
 
     if (editandoPeso) {
