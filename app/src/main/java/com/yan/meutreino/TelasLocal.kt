@@ -270,11 +270,12 @@ fun TelaLocal(
                             )
                             val n = treino.exercicios.size
                             Text(
-                                when (n) {
-                                    0 -> "Sem exercícios – toque para montar"
-                                    1 -> "1 exercício"
+                                when {
+                                    concluido -> "✓ Concluído"
+                                    n == 0 -> "Sem exercícios – toque para montar"
+                                    n == 1 -> "1 exercício"
                                     else -> "$n exercícios"
-                                } + if (concluido) "  ·  ✓ Concluído" else "",
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
