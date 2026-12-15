@@ -17,9 +17,23 @@ android {
         versionName = "1.$numero"
     }
 
+    // Chave fixa: todas as versões têm a mesma assinatura e instalam por cima.
+    signingConfigs {
+        create("fixa") {
+            storeFile = file("meutreino.keystore")
+            storePassword = "meutreino123"
+            keyAlias = "meutreino"
+            keyPassword = "meutreino123"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("fixa")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("fixa")
         }
     }
     compileOptions {
