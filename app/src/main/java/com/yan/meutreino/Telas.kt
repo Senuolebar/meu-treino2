@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -193,18 +194,21 @@ fun TelaTreino(
                         defaultElevation = if (arrastando) 8.dp else 1.dp
                     )
                 ) {
+                    // Altura fixa: todas as caixinhas com o mesmo tamanho.
                     Row(
-                        Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                        Modifier
+                            .height(64.dp)
+                            .padding(start = 16.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Espaço do mesmo tamanho dos dois botões, para o nome ficar no centro.
-                        Spacer(Modifier.width(96.dp))
                         Text(
                             ex.nome,
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         IconButton(onClick = { editando = ex }) {
                             Icon(Icons.Filled.Edit, contentDescription = "Editar")
