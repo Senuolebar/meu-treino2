@@ -194,37 +194,18 @@ fun TelaTreino(
                     )
                 ) {
                     Row(
-                        Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
+                        Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            Icons.Filled.Menu,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        // Espaço do mesmo tamanho dos dois botões, para o nome ficar no centro.
+                        Spacer(Modifier.width(96.dp))
+                        Text(
+                            ex.nome,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
                         )
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                ex.nome,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                "${ex.series} séries × ${ex.repeticoes} reps" +
-                                    (if (ex.pesoKg > 0) " · ${formatarPeso(ex.pesoKg)}" else "") +
-                                    " · descanso ${formatarTempo(ex.descansoSeg.toLong())}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (concluido) {
-                                Text("✓ Concluído", color = Verde, fontWeight = FontWeight.Bold)
-                            } else if (feitas > 0) {
-                                Text(
-                                    "$feitas de ${ex.series} séries feitas",
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
                         IconButton(onClick = { editando = ex }) {
                             Icon(Icons.Filled.Edit, contentDescription = "Editar")
                         }
