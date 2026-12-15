@@ -197,6 +197,7 @@ fun TelaLocal(
     treinos: List<Treino>,
     onVoltar: () -> Unit,
     onAbrir: (Long) -> Unit,
+    concluidos: Set<Long>,
     onAdicionar: (String) -> Unit,
     onRenomear: (Long, String) -> Unit,
     onExcluir: (Long) -> Unit,
@@ -232,10 +233,15 @@ fun TelaLocal(
                 onReordenar = onReordenar,
                 modifier = Modifier.weight(1f)
             ) { treino, arrastando ->
-                val cores = if (arrastando) {
-                    CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-                } else {
-                    CardDefaults.cardColors()
+                val concluido = treino.id in concluidos
+                val cores = when {
+                    arrastando -> CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                    )
+                    concluido -> CardDefaults.cardColors(
+                        containerColor = androidx.compose.ui.graphics.Color(0xFF1E3A2A)
+                    )
+                    else -> CardDefaults.cardColors()
                 }
                 Card(
                     Modifier
@@ -268,7 +274,7 @@ fun TelaLocal(
                                     0 -> "Sem exercícios – toque para montar"
                                     1 -> "1 exercício"
                                     else -> "$n exercícios"
-                                },
+                                } + if (concluido) "  ·  ✓ Concluído" else "",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

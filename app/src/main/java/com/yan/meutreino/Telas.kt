@@ -227,7 +227,7 @@ fun TelaTreino(
             TextButton(
                 onClick = onReiniciar,
                 modifier = Modifier.padding(horizontal = 8.dp)
-            ) { Text("Zerar progresso de hoje") }
+            ) { Text("Zerar progresso deste treino") }
         }
 
         Column(

@@ -89,6 +89,40 @@ class Armazenamento(context: Context) {
         prefs.edit().putString(chave(local), arr.toString()).apply()
     }
 
+    /** Séries feitas por exercício (id do exercício -> séries). */
+    fun carregarProgresso(): Map<Long, Int> {
+        val texto = prefs.getString("progresso", null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(texto)
+            obj.keys().asSequence().associate { it.toLong() to obj.getInt(it) }
+        } catch (e: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun salvarProgresso(progresso: Map<Long, Int>) {
+        val obj = JSONObject()
+        progresso.forEach { (id, n) -> obj.put(id.toString(), n) }
+        prefs.edit().putString("progresso", obj.toString()).apply()
+    }
+
+    /** Ids dos treinos concluídos no ciclo atual (caixa verde). */
+    fun carregarConcluidos(): Set<Long> {
+        val texto = prefs.getString("concluidos", null) ?: return emptySet()
+        return try {
+            val arr = JSONArray(texto)
+            (0 until arr.length()).map { arr.getLong(it) }.toSet()
+        } catch (e: Exception) {
+            emptySet()
+        }
+    }
+
+    fun salvarConcluidos(ids: Set<Long>) {
+        val arr = JSONArray()
+        ids.forEach { arr.put(it) }
+        prefs.edit().putString("concluidos", arr.toString()).apply()
+    }
+
     fun carregarAlerta(): TipoAlerta {
         val valor = prefs.getString("alerta", TipoAlerta.VIBRAR.name) ?: TipoAlerta.VIBRAR.name
         return try {

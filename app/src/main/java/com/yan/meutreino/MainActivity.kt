@@ -95,8 +95,10 @@ fun App(armazenamento: Armazenamento) {
     }
     var alerta by remember { mutableStateOf(armazenamento.carregarAlerta()) }
     var tela by remember { mutableStateOf<Tela>(Tela.Inicio) }
-    // Séries já feitas por exercício (vale para a sessão de hoje).
-    var progresso by remember { mutableStateOf(mapOf<Long, Int>()) }
+    // Séries já feitas por exercício (fica salvo no celular).
+    var progresso by remember { mutableStateOf(armazenamento.carregarProgresso()) }
+    // Treinos concluídos no ciclo atual (caixa verde).
+    var concluidos by remember { mutableStateOf(armazenamento.carregarConcluidos()) }
     // Momento em que o descanso termina (null = sem descanso em andamento).
     var fimDescanso by remember { mutableStateOf<Long?>(null) }
 
@@ -113,6 +115,45 @@ fun App(armazenamento: Armazenamento) {
     fun salvarLista(local: Local, lista: List<Treino>) {
         treinos = treinos + (local to lista)
         armazenamento.salvarTreinos(local, lista)
+    }
+
+    fun atualizarProgresso(novo: Map<Long, Int>) {
+        progresso = novo
+        armazenamento.salvarProgresso(novo)
+    }
+
+    fun atualizarConcluidos(novo: Set<Long>) {
+        concluidos = novo
+        armazenamento.salvarConcluidos(novo)
+    }
+
+    /** Zera o treino: séries voltam ao início e a caixa volta a ficar cinza. */
+    fun reiniciarTreino(treino: Treino) {
+        atualizarProgresso(progresso - treino.exercicios.map { it.id }.toSet())
+        atualizarConcluidos(concluidos - treino.id)
+    }
+
+    /**
+     * Depois de cada série: se o treino ficou completo, marca como concluído.
+     * Se todos os treinos daquele local estão concluídos, fecha o ciclo:
+     * todos voltam para cinza ao mesmo tempo.
+     */
+    fun verificarConclusao(local: Local, treino: Treino) {
+        val completo = treino.exercicios.isNotEmpty() &&
+            treino.exercicios.all { (progresso[it.id] ?: 0) >= it.series }
+        if (!completo || treino.id in concluidos) return
+        val novos = concluidos + treino.id
+        val ativos = treinos.getValue(local).filter { it.exercicios.isNotEmpty() }
+        if (ativos.all { it.id in novos }) {
+            // Ciclo fechado: todos voltam para cinza.
+            atualizarConcluidos(novos - ativos.map { it.id }.toSet())
+            // Zera as séries dos outros treinos; as do treino atual são zeradas
+            // quando ele for aberto de novo (para a tela de "finalizado" aparecer).
+            val outros = ativos.filter { it.id != treino.id }.flatMap { t -> t.exercicios.map { it.id } }
+            atualizarProgresso(progresso - outros.toSet())
+        } else {
+            atualizarConcluidos(novos)
+        }
     }
 
     fun salvarTreino(local: Local, novo: Treino) {
@@ -139,7 +180,16 @@ fun App(armazenamento: Armazenamento) {
                 local = local,
                 treinos = lista,
                 onVoltar = { tela = Tela.Inicio },
-                onAbrir = { id -> tela = Tela.Treinar(local, id) },
+                onAbrir = { id ->
+                    val t = treinos.getValue(local).firstOrNull { it.id == id }
+                    if (t != null && t.id !in concluidos && t.exercicios.isNotEmpty() &&
+                        t.exercicios.all { (progresso[it.id] ?: 0) >= it.series }
+                    ) {
+                        atualizarProgresso(progresso - t.exercicios.map { it.id }.toSet())
+                    }
+                    tela = Tela.Treinar(local, id)
+                },
+                concluidos = concluidos,
                 onAdicionar = { nome ->
                     salvarLista(local, treinos.getValue(local) + Treino(System.currentTimeMillis(), nome))
                 },
@@ -150,7 +200,8 @@ fun App(armazenamento: Armazenamento) {
                     val removido = treinos.getValue(local).firstOrNull { it.id == id }
                     salvarLista(local, treinos.getValue(local).filter { it.id != id })
                     if (removido != null) {
-                        progresso = progresso - removido.exercicios.map { it.id }.toSet()
+                        atualizarProgresso(progresso - removido.exercicios.map { it.id }.toSet())
+                        atualizarConcluidos(concluidos - removido.id)
                     }
                 },
                 onReordenar = { nova -> salvarLista(local, nova) }
@@ -181,19 +232,19 @@ fun App(armazenamento: Armazenamento) {
                     },
                     onExcluirExercicio = { id ->
                         salvarTreino(local, treino.copy(exercicios = treino.exercicios.filter { it.id != id }))
-                        progresso = progresso - id
+                        atualizarProgresso(progresso - id)
                     },
                     onReordenar = { nova -> salvarTreino(local, treino.copy(exercicios = nova)) },
                     onIniciar = {
                         val primeiro = treino.exercicios.firstOrNull()
                         if (primeiro != null) {
-                            progresso = progresso - treino.exercicios.map { it.id }.toSet()
+                            reiniciarTreino(treino)
                             fimDescanso = null
                             Descanso.cancelar(context)
                             tela = Tela.Executar(local, treino.id, primeiro.id, sequencia = true)
                         }
                     },
-                    onReiniciar = { progresso = progresso - treino.exercicios.map { it.id }.toSet() }
+                    onReiniciar = { reiniciarTreino(treino) }
                 )
             }
         }
@@ -236,7 +287,8 @@ fun App(armazenamento: Armazenamento) {
                     },
                     onConcluirSerie = {
                         val feitas = (progresso[ex.id] ?: 0) + 1
-                        progresso = progresso + (ex.id to feitas)
+                        atualizarProgresso(progresso + (ex.id to feitas))
+                        verificarConclusao(local, treino)
                         if (ex.descansoSeg > 0) {
                             val fim = System.currentTimeMillis() + ex.descansoSeg * 1000L
                             fimDescanso = fim
@@ -265,7 +317,7 @@ fun App(armazenamento: Armazenamento) {
                         }
                         salvarTreino(local, treino.copy(exercicios = novos))
                     },
-                    onRefazer = { progresso = progresso - ex.id }
+                    onRefazer = { atualizarProgresso(progresso - ex.id) }
                 )
             }
         }
